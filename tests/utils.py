@@ -89,7 +89,7 @@ def external_worker(n=None, patch_config=None, worker_kwargs=None):
 
 
 def wait_for_worker_child(worker, timeout=5):
-    """Return the worker's job child once it exists, without assuming a startup time."""
+    """Wait up to `timeout` seconds for the worker's job child and return it."""
     pid = worker.pid
     assert pid is not None, "Worker has not been started"
     deadline = time.monotonic() + timeout
