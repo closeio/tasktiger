@@ -2,6 +2,7 @@ import datetime
 import logging
 import time
 
+import psutil
 import redis
 import structlog
 
@@ -85,6 +86,29 @@ def external_worker(n=None, patch_config=None, worker_kwargs=None):
     Worker(tiger, **worker_kwargs).run(once=True, force_once=True)
 
     tiger.connection.close()
+
+
+def wait_for_worker_child(worker, timeout=5):
+    """Wait up to `timeout` seconds for the worker's job child and return it."""
+    pid = worker.pid
+    assert pid is not None, "Worker has not been started"
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            children = psutil.Process(pid).children()
+        except psutil.NoSuchProcess:
+            children = []
+        if children:
+            assert len(children) == 1, f"Expected one job child, got {children!r}"
+            return children[0]
+
+        exitcode = worker.exitcode
+        assert exitcode is None, (
+            f"Worker exited with code {exitcode} before starting a job"
+        )
+        remaining = deadline - time.monotonic()
+        assert remaining > 0, f"Worker {pid} did not start a job within {timeout}s"
+        time.sleep(min(0.01, remaining))
 
 
 def sleep_until_next_second():
