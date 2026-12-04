@@ -54,7 +54,7 @@ from .tasks import (
     verify_current_tasks,
     verify_tasktiger_instance,
 )
-from .utils import Patch, external_worker
+from .utils import Patch, external_worker, wait_for_worker_child
 
 
 class BaseTestCase:
@@ -1298,23 +1298,16 @@ class TestReliability(BaseTestCase):
         disappears and there is no execution object. We do not retry the task
         if it isn't retriable.
         """
-        import psutil
-
         sleep_task.delay()
         self._ensure_queues(queued={"default": 1})
 
         # Start a worker and wait until it starts processing.
         worker = Process(target=external_worker)
         worker.start()
-        time.sleep(DELAY)
-
-        # Get the PID of the worker subprocess actually executing the task
-        current_process = psutil.Process(pid=worker.pid)
-        current_children = current_process.children()
-        assert len(current_children) == 1
+        child = wait_for_worker_child(worker)
 
         # Kill the worker subprocess that is executing the task.
-        current_children[0].kill()
+        child.kill()
 
         # Make sure the worker still terminates gracefully.
         worker.join()
@@ -1329,8 +1322,6 @@ class TestReliability(BaseTestCase):
         disappears and there is no execution object. We retry the task since
         it's retriable.
         """
-        import psutil
-
         task = Task(self.tiger, sleep_task, retry_on=[JobTimeoutException])
         task.delay()
         self._ensure_queues(queued={"default": 1})
@@ -1338,15 +1329,10 @@ class TestReliability(BaseTestCase):
         # Start a worker and wait until it starts processing.
         worker = Process(target=external_worker)
         worker.start()
-        time.sleep(DELAY)
-
-        # Get the PID of the worker subprocess actually executing the task
-        current_process = psutil.Process(pid=worker.pid)
-        current_children = current_process.children()
-        assert len(current_children) == 1
+        child = wait_for_worker_child(worker)
 
         # Kill the worker subprocess that is executing the task.
-        current_children[0].kill()
+        child.kill()
 
         # Make sure the worker still terminates gracefully.
         worker.join()
@@ -1417,8 +1403,6 @@ class TestReliability(BaseTestCase):
         """
         Ensure the parent kills the child if it hangs forever.
         """
-        import psutil
-
         task = Task(self.tiger, sleep_task, hard_timeout=1)
         task.delay()
         self._ensure_queues(queued={"default": 1})
@@ -1429,20 +1413,15 @@ class TestReliability(BaseTestCase):
             kwargs={"patch_config": {"ACTIVE_TASK_UPDATE_TIMER": 1}},
         )
         worker.start()
-        time.sleep(DELAY)
-
-        # Get the PID of the worker subprocess actually executing the task
-        current_process = psutil.Process(pid=worker.pid)
-        current_children = current_process.children()
-        assert len(current_children) == 1
+        child = wait_for_worker_child(worker)
 
         # Pause the child while it's still processing the task.
-        current_children[0].suspend()
+        child.suspend()
 
         # The parent will eventually kill the child.
         worker.join()
         assert worker.exitcode == 0
-        assert not current_children[0].is_running()
+        assert not child.is_running()
 
         # Ensure we have an errored task and execution.
         queues = self._ensure_queues(error={"default": 1})
@@ -1461,8 +1440,6 @@ class TestReliability(BaseTestCase):
         over the `DEFAULT_HARD_TIMEOUT` + `ACTIVE_TASK_UPDATE_TIMEOUT`,
         even when it's the parent who enforces it.
         """
-        import psutil
-
         decorated_task_sleep_timeout.delay()
         self._ensure_queues(queued={"default": 1})
 
@@ -1482,20 +1459,15 @@ class TestReliability(BaseTestCase):
             },
         )
         worker.start()
-        time.sleep(DELAY)
-
-        # Get the PID of the worker subprocess actually executing the task
-        current_process = psutil.Process(pid=worker.pid)
-        current_children = current_process.children()
-        assert len(current_children) == 1
+        child = wait_for_worker_child(worker)
 
         # Pause the child while it's still processing the task.
-        current_children[0].suspend()
+        child.suspend()
 
         # The parent will eventually kill the child.
         worker.join()
         assert worker.exitcode == 0
-        assert not current_children[0].is_running()
+        assert not child.is_running()
 
         # Ensure we have an errored task and execution.
         queues = self._ensure_queues(error={"default": 1})
